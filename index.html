@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>贝肯熊 3D 螺旋圣诞树</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #1c1917 0%, #090807 75%);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      color: #fff;
+      touch-action: none;
+    }
+    #canvas-wrap { width: 100%; height: 100%; }
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .badge {
+      pointer-events: auto;
+      background: rgba(24, 20, 18, 0.72);
+      border: 1px solid rgba(255, 214, 153, 0.25);
+      backdrop-filter: blur(10px);
+      padding: 8px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      letter-spacing: 0.4px;
+      color: #ffedd5;
+    }
+    .controls {
+      pointer-events: auto;
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      background: rgba(255, 190, 92, 0.18);
+      border: 1px solid rgba(255, 205, 125, 0.45);
+      color: #fff7ed;
+      padding: 8px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+    }
+    button.active {
+      background: rgba(255, 178, 64, 0.42);
+    }
+    .tip {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(20, 17, 15, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: rgba(255, 245, 230, 0.8);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div class="hud">
+    <div class="badge">🐻‍❄️ 贝肯熊螺旋圣诞树</div>
+    <div class="controls">
+      <button id="btn-spin" class="active">自动旋转</button>
+      <button id="btn-count">数量: 中</button>
+    </div>
+  </div>
+
+  <div class="tip">单指滑动旋转 · 双指捏合缩放</div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://fastly.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://fastly.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+    import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+    const MODEL_URL = './Player_1.fbx';
+    const TEXTURE_URL = './Backom_BODY_d_j.png';
+
+    const container = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 3.6, 11.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.target.set(0, 2.8, 0);
+    controls.minDistance = 5;
+    controls.maxDistance = 20;
+    controls.maxPolarAngle = Math.PI * 0.56;
+
+    // 灯光：暗黑背景 + 暖黄/橙色节日光氛围
+    const ambient = new THREE.AmbientLight(0xffe4bd, 0.95);
+    scene.add(ambient);
+
+    const warmLight = new THREE.PointLight(0xffb347, 18, 25);
+    warmLight.position.set(2.5, 5.5, 4);
+    scene.add(warmLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffd28a, 1.3);
+    rimLight.position.set(-4, 6, -4);
+    scene.add(rimLight);
+
+    const treeGroup = new THREE.Group();
+    scene.add(treeGroup);
+
+    // 1. 中心发光灯柱
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.4, 24);
+    const poleMat = new THREE.MeshStandardMaterial({
+      color: 0xffd28e,
+      emissive: 0xff9d2e,
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+      metalness: 0.3
+    });
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.y = 3.2;
+    treeGroup.add(pole);
+
+    // 底部底座光环
+    const baseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.55, 0.035, 16, 80),
+      new THREE.MeshBasicMaterial({ color: 0xffc86b })
+    );
+    baseRing.rotation.x = Math.PI / 2;
+    baseRing.position.y = 0.08;
+    treeGroup.add(baseRing);
+
+    // 2. 螺旋光带与彩灯珠
+    const turns = 5.5;
+    const height = 5.8;
+    const baseRadius = 2.45;
+    const curvePoints = [];
+    for (let i = 0; i <= 180; i++) {
+      const t = i / 180;
+      const y = 0.35 + t * height;
+      const r = (1 - t * 0.86) * baseRadius;
+      const angle = t * turns * Math.PI * 2;
+      curvePoints.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
+    }
+    const spiralCurve = new THREE.CatmullRomCurve3(curvePoints);
+    const spiralTube = new THREE.Mesh(
+      new THREE.TubeGeometry(spiralCurve, 180, 0.026, 8, false),
+      new THREE.MeshBasicMaterial({ color: 0xffe09e })
+    );
+    treeGroup.add(spiralTube);
+
+    // 螺旋线上装饰小光球
+    const ornamentColors = [0xff85a1, 0x7dd3fc, 0xfde047, 0xc4b5fd, 0xfdba74];
+    const ornamentGeo = new THREE.SphereGeometry(0.065, 12, 12);
+    for (let i = 0; i < 65; i++) {
+      const t = (i + 0.5) / 65;
+      const pos = spiralCurve.getPointAt(t);
+      const mat = new THREE.MeshStandardMaterial({
+        color: ornamentColors[i % ornamentColors.length],
+        emissive: ornamentColors[i % ornamentColors.length],
+        emissiveIntensity: 0.45,
+        roughness: 0.3
+      });
+      const orb = new THREE.Mesh(ornamentGeo, mat);
+      orb.position.copy(pos).add(new THREE.Vector3(0, -0.06, 0));
+      treeGroup.add(orb);
+    }
+
+    // 3. 树顶发光星星
+    const starGroup = new THREE.Group();
+    starGroup.position.set(0, 6.65, 0);
+    const starCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.34, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfff3b0,
+        emissive: 0xffb703,
+        emissiveIntensity: 1.4
+      })
+    );
+    starCore.scale.set(1, 1.35, 0.55);
+    starGroup.add(starCore);
+
+    const haloRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.52, 0.022, 12, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    starGroup.add(haloRing);
+    treeGroup.add(starGroup);
+
+    // 4. 加载外部 FBX 贝肯熊模型与贴图
+    const bearsGroup = new THREE.Group();
+    treeGroup.add(bearsGroup);
+
+    const densityLevels = [24, 42, 64];
+    const densityLabels = ['少', '中', '多'];
+    let densityIndex = 1;
+    let bearTemplate = null;
+    const mixers = [];
+
+    const textureLoader = new THREE.TextureLoader();
+    const fbxLoader = new FBXLoader();
+
+    const bodyTexture = textureLoader.load(TEXTURE_URL, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+    });
+
+    function normalizeBearModel(rawObject) {
+      // 将模型统一缩放到约 1.0 单位高，并让脚底/最低点贴近原点 y = 0
+      const box = new THREE.Box3().setFromObject(rawObject);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const normScale = 1.0 / maxDim;
+
+      rawObject.scale.multiplyScalar(normScale);
+      rawObject.updateMatrixWorld(true);
+
+      const scaledBox = new THREE.Box3().setFromObject(rawObject);
+      const center = new THREE.Vector3();
+      scaledBox.getCenter(center);
+
+      rawObject.position.x -= center.x;
+      rawObject.position.z -= center.z;
+      rawObject.position.y -= scaledBox.min.y;
+
+      rawObject.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+          child.material = new THREE.MeshStandardMaterial({
+            map: bodyTexture,
+            emissive: new THREE.Color(0x4a2c0a),
+            emissiveMap: bodyTexture,
+            emissiveIntensity: 0.18,
+            roughness: 0.55,
+            metalness: 0.05
+          });
+        }
+      });
+
+      const wrapper = new THREE.Group();
+      wrapper.add(rawObject);
+      wrapper.userData.animations = rawObject.animations || [];
+      return wrapper;
+    }
+
+    function rebuildBears(count) {
+      while (bearsGroup.children.length > 0) {
+        bearsGroup.remove(bearsGroup.children[0]);
+      }
+      mixers.length = 0;
+
+      if (!bearTemplate) return;
+
+      for (let i = 0; i < count; i++) {
+        const t = i / Math.max(count - 1, 1);
+        const pos = spiralCurve.getPointAt(t * 0.96 + 0.02);
+        const bear = SkeletonUtils.clone(bearTemplate);
+
+        // 越往上越小，营造立体圣诞树轮廓
+        const scale = THREE.MathUtils.lerp(0.88, 0.36, t);
+        bear.scale.setScalar(scale);
+        bear.position.copy(pos);
+
+        // 朝向向外侧
+        const outwardAngle = Math.atan2(pos.x, pos.z);
+        bear.rotation.y = outwardAngle;
+
+        // 若模型自带动画，则播放并纳入 mixer 更新
+        const clips = bearTemplate.userData.animations;
+        if (clips && clips.length > 0) {
+          const mixer = new THREE.AnimationMixer(bear);
+          const action = mixer.clipAction(clips[0]);
+          action.play();
+          mixers.push(mixer);
+        }
+
+        bearsGroup.add(bear);
+      }
+    }
+
+    fbxLoader.load(
+      MODEL_URL,
+      (fbx) => {
+        bearTemplate = normalizeBearModel(fbx);
+        rebuildBears(densityLevels[densityIndex]);
+      },
+      undefined,
+      (err) => {
+        console.error('FBX 模型加载失败，请确认已解压 Player_1.fbx 与 Backom_BODY_d_j.png 并通过本地 HTTP 服务访问：', err);
+      }
+    );
+
+    // 5. 地面柔和光斑倒影
+    const floorGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(3.2, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xffb74d,
+        transparent: true,
+        opacity: 0.12
+      })
+    );
+    floorGlow.rotation.x = -Math.PI / 2;
+    floorGlow.position.y = -0.05;
+    treeGroup.add(floorGlow);
+
+    // 6. 背景微光粒子
+    const starCount = 160;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      starPositions[i * 3] = (Math.random() - 0.5) * 18;
+      starPositions[i * 3 + 1] = Math.random() * 11;
+      starPositions[i * 3 + 2] = (Math.random() - 0.5) * 18;
+    }
+    const bgStars = new THREE.Points(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(starPositions, 3)),
+      new THREE.PointsMaterial({ color: 0xffe8b3, size: 0.05, transparent: true, opacity: 0.65 })
+    );
+    scene.add(bgStars);
+
+    // 按钮交互
+    let autoSpin = true;
+    const btnSpin = document.getElementById('btn-spin');
+    const btnCount = document.getElementById('btn-count');
+
+    btnSpin.addEventListener('click', () => {
+      autoSpin = !autoSpin;
+      btnSpin.classList.toggle('active', autoSpin);
+    });
+
+    btnCount.addEventListener('click', () => {
+      densityIndex = (densityIndex + 1) % densityLevels.length;
+      btnCount.textContent = `数量: ${densityLabels[densityIndex]}`;
+      rebuildBears(densityLevels[densityIndex]);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      const elapsed = clock.getElapsedTime();
+
+      if (autoSpin) {
+        treeGroup.rotation.y += 0.006;
+      }
+
+      // 树顶星星微动 + 小熊轻微呼吸起伏
+      starCore.rotation.y = elapsed * 1.4;
+      haloRing.rotation.x = Math.sin(elapsed * 1.2) * 0.35;
+      haloRing.rotation.y = elapsed * 0.8;
+
+      for (const mixer of mixers) {
+        mixer.update(delta);
+      }
+
+      bearsGroup.children.forEach((bear, idx) => {
+        bear.position.y += Math.sin(elapsed * 2.2 + idx * 0.7) * 0.0008;
+      });
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
