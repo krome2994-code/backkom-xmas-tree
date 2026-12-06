@@ -81,6 +81,7 @@
     <div class="controls">
       <button id="btn-spin" class="active">自动旋转</button>
       <button id="btn-count">数量: 中</button>
+      <button id="btn-music">🔔 音乐</button>
     </div>
   </div>
 
@@ -89,8 +90,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://fastly.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://fastly.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+        "three": "https://registry.npmmirror.com/three/0.169.0/files/build/three.module.js",
+        "three/addons/": "https://registry.npmmirror.com/three/0.169.0/files/examples/jsm/"
       }
     }
   </script>
@@ -352,6 +353,163 @@
     );
     scene.add(bgStars);
 
+    // 7. 飘雪粒子
+    const snowCanvas = document.createElement('canvas');
+    snowCanvas.width = 64;
+    snowCanvas.height = 64;
+    const snowCtx = snowCanvas.getContext('2d');
+    const snowGrad = snowCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    snowGrad.addColorStop(0, 'rgba(255,255,255,1)');
+    snowGrad.addColorStop(0.4, 'rgba(255,255,255,0.82)');
+    snowGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    snowCtx.fillStyle = snowGrad;
+    snowCtx.fillRect(0, 0, 64, 64);
+    const snowTexture = new THREE.CanvasTexture(snowCanvas);
+
+    const SNOW_COUNT = 1100;
+    const snowPositions = new Float32Array(SNOW_COUNT * 3);
+    const snowSpeeds = new Float32Array(SNOW_COUNT);
+    const snowPhases = new Float32Array(SNOW_COUNT);
+    const SNOW_TOP = 13;
+    const SNOW_BOTTOM = -1;
+    const SNOW_RADIUS = 9;
+
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      snowPositions[i * 3] = (Math.random() - 0.5) * SNOW_RADIUS * 2;
+      snowPositions[i * 3 + 1] = SNOW_BOTTOM + Math.random() * (SNOW_TOP - SNOW_BOTTOM);
+      snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 14;
+      snowSpeeds[i] = 0.35 + Math.random() * 0.85;
+      snowPhases[i] = Math.random() * Math.PI * 2;
+    }
+
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+    const snow = new THREE.Points(
+      snowGeo,
+      new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 0.17,
+        map: snowTexture,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        sizeAttenuation: true
+      })
+    );
+    scene.add(snow);
+
+    function updateSnow(delta, elapsed) {
+      const arr = snowGeo.attributes.position.array;
+      for (let i = 0; i < SNOW_COUNT; i++) {
+        const i3 = i * 3;
+        arr[i3 + 1] -= snowSpeeds[i] * delta;
+        arr[i3] += Math.sin(elapsed * 0.55 + snowPhases[i]) * 0.0045;
+        if (arr[i3 + 1] < SNOW_BOTTOM) {
+          arr[i3 + 1] = SNOW_TOP;
+          arr[i3] = (Math.random() - 0.5) * SNOW_RADIUS * 2;
+          arr[i3 + 2] = (Math.random() - 0.5) * 14;
+        }
+      }
+      snowGeo.attributes.position.needsUpdate = true;
+    }
+
+    // 8. 圣诞铃儿响叮当（Web Audio 合成，点击按钮后开始循环）
+    const NOTE_FREQ = {
+      C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23,
+      G4: 392.0, A4: 440.0, B4: 493.88, C5: 523.25
+    };
+    const BEAT = 0.55;
+    const JINGLE = [
+      ['E4', 1], ['E4', 1], ['E4', 2],
+      ['E4', 1], ['E4', 1], ['E4', 2],
+      ['E4', 1], ['G4', 1], ['C4', 1], ['D4', 1], ['E4', 3],
+      ['F4', 1], ['F4', 1], ['F4', 1], ['F4', 1], ['F4', 1], ['E4', 1], ['E4', 1], ['E4', 1],
+      ['E4', 1], ['D4', 1], ['D4', 1], ['E4', 1], ['D4', 2], ['G4', 2],
+      ['E4', 1], ['E4', 1], ['E4', 2],
+      ['E4', 1], ['E4', 1], ['E4', 2],
+      ['E4', 1], ['G4', 1], ['C4', 1], ['D4', 1], ['E4', 3],
+      ['F4', 1], ['F4', 1], ['F4', 1], ['F4', 1], ['F4', 1], ['E4', 1], ['E4', 1], ['E4', 1],
+      ['G4', 1], ['G4', 1], ['F4', 1], ['D4', 1], ['C4', 3]
+    ];
+
+    let audioCtx = null;
+    let musicGain = null;
+    let musicOn = false;
+    let nextCycleAt = 0;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+        musicGain = audioCtx.createGain();
+        musicGain.gain.value = 0.22;
+        musicGain.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playBell(time, freq, beats) {
+      const ring = Math.min(beats * BEAT, 0.92);
+      const osc = audioCtx.createOscillator();
+      const shimmer = audioCtx.createOscillator();
+      const env = audioCtx.createGain();
+      const shimmerGain = audioCtx.createGain();
+
+      osc.type = 'sine';
+      shimmer.type = 'sine';
+      osc.frequency.value = freq;
+      shimmer.frequency.value = freq * 2.02;
+      shimmerGain.gain.value = 0.32;
+
+      env.gain.setValueAtTime(0.0001, time);
+      env.gain.linearRampToValueAtTime(1, time + 0.014);
+      env.gain.exponentialRampToValueAtTime(0.0001, time + ring);
+
+      osc.connect(env);
+      shimmer.connect(shimmerGain);
+      shimmerGain.connect(env);
+      env.connect(musicGain);
+
+      osc.start(time);
+      shimmer.start(time);
+      osc.stop(time + ring + 0.05);
+      shimmer.stop(time + ring + 0.05);
+    }
+
+    function scheduleCycle(startTime) {
+      let t = startTime;
+      for (const [name, beats] of JINGLE) {
+        playBell(t, NOTE_FREQ[name], beats);
+        t += beats * BEAT;
+      }
+      return t + BEAT * 1.2;
+    }
+
+    const btnMusic = document.getElementById('btn-music');
+
+    function pumpMusic() {
+      if (!musicOn || !audioCtx) return;
+      if (nextCycleAt < audioCtx.currentTime + 2) {
+        const from = nextCycleAt === 0 ? audioCtx.currentTime + 0.15 : nextCycleAt;
+        nextCycleAt = scheduleCycle(from);
+      }
+    }
+
+    btnMusic.addEventListener('click', () => {
+      musicOn = !musicOn;
+      btnMusic.classList.toggle('active', musicOn);
+      btnMusic.textContent = musicOn ? '🔕 音乐' : '🔔 音乐';
+      if (musicOn) {
+        ensureAudio();
+        nextCycleAt = 0;
+        pumpMusic();
+      }
+    });
+
+    setInterval(pumpMusic, 600);
+
     // 按钮交互
     let autoSpin = true;
     const btnSpin = document.getElementById('btn-spin');
@@ -396,6 +554,8 @@
       bearsGroup.children.forEach((bear, idx) => {
         bear.position.y += Math.sin(elapsed * 2.2 + idx * 0.7) * 0.0008;
       });
+
+      updateSnow(delta, elapsed);
 
       controls.update();
       renderer.render(scene, camera);
