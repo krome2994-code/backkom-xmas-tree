@@ -111,9 +111,13 @@
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
     camera.position.set(0, 3.6, 11.5);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    // 设备能力分级：手机端降分辨率、关抗锯齿、限帧，避免掉帧卡顿
+    const isMobile = window.innerWidth < 820 || (navigator.maxTouchPoints || 0) > 1;
+    const MAX_DPR = isMobile ? 1.35 : 2;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: !isMobile, alpha: true, powerPreference: 'high-performance' });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -227,7 +231,7 @@
 
     const densityLevels = [24, 42, 64];
     const densityLabels = ['少', '中', '多'];
-    let densityIndex = 1;
+    let densityIndex = isMobile ? 0 : 1;
     let bearTemplate = null;
     const mixers = [];
 
@@ -237,6 +241,16 @@
     const bodyTexture = textureLoader.load(TEXTURE_URL, (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.needsUpdate = true;
+    });
+
+    // 所有小熊共用一份材质，避免每只每个网格单独建材质导致的着色器切换开销
+    const bearMaterial = new THREE.MeshStandardMaterial({
+      map: bodyTexture,
+      emissive: new THREE.Color(0x4a2c0a),
+      emissiveMap: bodyTexture,
+      emissiveIntensity: 0.18,
+      roughness: 0.55,
+      metalness: 0.05
     });
 
     function normalizeBearModel(rawObject) {
@@ -260,16 +274,9 @@
 
       rawObject.traverse((child) => {
         if (child.isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          child.material = new THREE.MeshStandardMaterial({
-            map: bodyTexture,
-            emissive: new THREE.Color(0x4a2c0a),
-            emissiveMap: bodyTexture,
-            emissiveIntensity: 0.18,
-            roughness: 0.55,
-            metalness: 0.05
-          });
+          child.castShadow = false;
+          child.receiveShadow = false;
+          child.material = bearMaterial;
         }
       });
 
@@ -301,15 +308,7 @@
         const outwardAngle = Math.atan2(pos.x, pos.z);
         bear.rotation.y = outwardAngle;
 
-        // 若模型自带动画，则播放并纳入 mixer 更新
-        const clips = bearTemplate.userData.animations;
-        if (clips && clips.length > 0) {
-          const mixer = new THREE.AnimationMixer(bear);
-          const action = mixer.clipAction(clips[0]);
-          action.play();
-          mixers.push(mixer);
-        }
-
+        // 模型动画在手机上开销很大（每只熊一套骨骼逐帧更新），这里保留静态姿态
         bearsGroup.add(bear);
       }
     }
@@ -340,7 +339,7 @@
     treeGroup.add(floorGlow);
 
     // 6. 背景微光粒子
-    const starCount = 160;
+    const starCount = isMobile ? 90 : 160;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       starPositions[i * 3] = (Math.random() - 0.5) * 18;
@@ -366,7 +365,7 @@
     snowCtx.fillRect(0, 0, 64, 64);
     const snowTexture = new THREE.CanvasTexture(snowCanvas);
 
-    const SNOW_COUNT = 1100;
+    const SNOW_COUNT = isMobile ? 620 : 1100;
     const snowPositions = new Float32Array(SNOW_COUNT * 3);
     const snowSpeeds = new Float32Array(SNOW_COUNT);
     const snowPhases = new Float32Array(SNOW_COUNT);
@@ -388,7 +387,7 @@
       snowGeo,
       new THREE.PointsMaterial({
         color: 0xffffff,
-        size: 0.17,
+        size: 0.18,
         map: snowTexture,
         transparent: true,
         opacity: 0.88,
@@ -514,6 +513,7 @@
     let autoSpin = true;
     const btnSpin = document.getElementById('btn-spin');
     const btnCount = document.getElementById('btn-count');
+    btnCount.textContent = `数量: ${densityLabels[densityIndex]}`;
 
     btnSpin.addEventListener('click', () => {
       autoSpin = !autoSpin;
@@ -529,13 +529,21 @@
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
     const clock = new THREE.Clock();
+    let lastFrameAt = 0;
+    const FRAME_INTERVAL = 1000 / 30;   // 锁 30 帧，手机端发热与掉帧明显减轻
+
     function animate() {
       requestAnimationFrame(animate);
-      const delta = clock.getDelta();
+      const now = performance.now();
+      if (now - lastFrameAt < FRAME_INTERVAL) return;
+      lastFrameAt = now;
+
+      const delta = Math.min(clock.getDelta(), 0.1);
       const elapsed = clock.getElapsedTime();
 
       if (autoSpin) {
@@ -546,14 +554,6 @@
       starCore.rotation.y = elapsed * 1.4;
       haloRing.rotation.x = Math.sin(elapsed * 1.2) * 0.35;
       haloRing.rotation.y = elapsed * 0.8;
-
-      for (const mixer of mixers) {
-        mixer.update(delta);
-      }
-
-      bearsGroup.children.forEach((bear, idx) => {
-        bear.position.y += Math.sin(elapsed * 2.2 + idx * 0.7) * 0.0008;
-      });
 
       updateSnow(delta, elapsed);
 
